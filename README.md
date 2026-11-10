@@ -5,14 +5,31 @@ app_file: app.py
 sdk: gradio
 sdk_version: 5.34.2
 
-## Retrieval Architecture
+## Architecture
 
-The project supports two retrieval modes:
+### Retrieval
+
+The project currently supports two retrieval modes:
 
 - **Semantic retrieval:** Uses OpenAI `text-embedding-3-small` embeddings and a persisted FAISS index to retrieve semantically similar chunks.
 - **Hybrid retrieval:** Combines semantic rankings with BM25 keyword rankings using Reciprocal Rank Fusion (RRF).
 
 RRF combines ranked lists using reciprocal rank scores. It allows semantic similarity and lexical matching to contribute without directly comparing their raw scores.
+
+### Query understanding
+
+`app/query_understanding.py` provides a standalone query-understanding layer for career-related questions. It interprets what information a question is asking for and returns a structured `QueryInterpretation`; it does not retrieve or rank document chunks.
+
+The layer uses a hybrid approach:
+
+- **Deterministic rules** handle clear structural requests, such as straightforward education, skills, project-list, work-experience, and achievement questions.
+- **LLM fallback** handles topic-constrained, named-target, multi-part, or ambiguous questions that should not be forced into a generic category.
+
+The normalized interpretation includes the requested information type, an optional target, topic constraints, answer shape, breadth, whether multiple examples are needed, whether concrete project evidence should be preferred, confidence, and the method used (`deterministic`, `llm`, or `safe_fallback`).
+
+The LLM interpretation is normalized into the same schema as deterministic results. If the LLM path fails, a low-confidence safe fallback keeps the application available and makes the degraded interpretation observable.
+
+**Current scope:** Query understanding has been implemented and tested independently. It is not yet integrated into the semantic or hybrid retrieval ranking pipeline. The existing retrieval baselines remain unchanged.
 
 ## Setup
 
@@ -22,7 +39,25 @@ Activate the project's virtual environment and install the dependencies:
 python -m pip install -r requirements.txt
 ```
 
-Configure your OpenAI API key in a local `.env` file. Never commit `.env` or expose API keys in logs or documentation.
+Configure the OpenAI settings in a local `.env` file. The application reads `OPENAI_API_KEY` and `OPENAI_MODEL` through `app.config`. Never commit `.env` or expose API keys in logs or documentation.
+
+## Query understanding
+
+Run the standalone query-understanding benchmark from the project root:
+
+```bash
+python scripts/run_query_understanding.py
+```
+
+The runner applies the query-understanding layer to the eight career retrieval benchmark questions, prints each structured interpretation, and writes the results to `artifacts/query_understanding_results.json`. The output is an experiment artifact and may contain project-specific query information; review it before sharing and do not commit it if it contains private information.
+
+The LLM path requires a valid `OPENAI_API_KEY` and an available `OPENAI_MODEL` configured in the local `.env`/`app.config` setup. The deterministic path can handle supported structural questions without making an LLM request. A `safe_fallback` result indicates that LLM interpretation was unavailable or failed; check the application logs for the underlying error.
+
+Run the focused unit tests with:
+
+```bash
+python -m pytest tests/test_query_understanding.py -q
+```
 
 ## Evaluation
 
@@ -103,7 +138,9 @@ The results below are from eight manually curated questions on the private caree
 
 Hybrid retrieval improves MRR at both cutoffs and improves precision and recall at k = 8 in this experiment. At k = 4, precision decreases while hit rate remains unchanged. These results suggest that hybrid retrieval is promising, but gains are not consistent across all metrics and questions.
 
-A known limitation remains: broad questions can rank generic profile-summary chunks above specific project evidence. Combining semantic and keyword rankings does not fully resolve this issue when both retrieval methods rank relevant chunks poorly. The next experiment is query-aware retrieval, which will use question intent to prioritize appropriate evidence and will be evaluated against the same benchmark. A reranker may be considered if ranking errors remain.
+A known limitation remains: broad questions can rank generic profile-summary chunks above specific project evidence. Combining semantic and keyword rankings does not fully resolve this issue when both retrieval methods rank relevant chunks poorly.
+
+The standalone query-understanding layer is the next building block for query-aware retrieval. Its initial validation used the eight benchmark questions: seven were interpreted through the LLM path and one through deterministic rules, with no safe fallbacks in that run. This validates the interpretation step only; it does not demonstrate improved retrieval quality. Integration with hybrid retrieval, followed by evaluation against the same benchmark, remains future work. Diversity-aware evidence selection or a reranker may be considered after that evaluation.
 
 These figures should be interpreted alongside the individual queries and their relevance labels. Aggregate metrics alone do not guarantee that the generated answer will be complete or grounded in the right evidence.
 
@@ -121,4 +158,4 @@ python -m pytest -q
 
 Do not publish personal source documents, private chunk text or metadata, saved FAISS indexes, pickle files, API keys, or evaluation outputs containing personal information. The repository should contain the retrieval implementation, evaluation logic, tests, and only reviewed, sanitized benchmark data. Private profile documents, generated chunks containing personal information, saved indexes containing private text or metadata, environment files, credentials, and local evaluation results must remain local.
 
-For a public reproduction, use synthetic or explicitly approved data and matching relevance labels. Prepare an equivalent approved corpus and relevance-labeled evaluation dataset, build the index locally, and run the evaluator using the commands above.
+For a public reproduction, use synthetic or explicitly approved data and matching relevance labels. Prepare an equivalent approved corpus and relevance-labeled evaluation dataset, build the index locally, and run the evaluator using the commands above.\n

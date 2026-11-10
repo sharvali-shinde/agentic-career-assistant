@@ -6,6 +6,7 @@ load_dotenv(override=True)
 
 # Model
 OPENAI_MODEL = os.getenv("MODEL_NAME")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
 # Profile
 NAME = os.getenv("NAME")
