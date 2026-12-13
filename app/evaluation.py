@@ -87,6 +87,11 @@ def load_retriever(project_root: Path, mode: str = "semantic"):
 
         return HybridCareerRetriever(index_path=index_path)
 
+    if mode == "query_aware":
+        from app.hybrid_retrieval import QueryAwareHybridCareerRetriever
+
+        return QueryAwareHybridCareerRetriever(index_path=index_path)
+
     raise ValueError(f"Unsupported retrieval mode: {mode}")
 
 
@@ -126,6 +131,12 @@ def evaluate(
                     f"{result.get('chunk_id', '?')}: {result.get('title', '')}"
                     for result in results
                 ),
+                "query_intents": ";".join(results[0].get("query_intents", [])) if results else "",
+                "query_scope": results[0].get("query_scope", "") if results else "",
+                "semantic_weight": results[0].get("semantic_weight", 0.0) if results else 0.0,
+                "bm25_weight": results[0].get("bm25_weight", 0.0) if results else 0.0,
+                "top1_metadata_score": results[0].get("metadata_score", 0.0) if results else 0.0,
+                "metadata_weight": results[0].get("metadata_weight", 0.0) if results else 0.0,
             }
         )
 
@@ -155,7 +166,7 @@ def evaluate(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Evaluate semantic or hybrid career-profile retrieval."
+        description="Evaluate semantic, hybrid, or query-aware career-profile retrieval."
     )
     parser.add_argument(
         "--k",
@@ -165,13 +176,13 @@ def main() -> None:
     )
     parser.add_argument(
         "--mode",
-        choices=["semantic", "hybrid"],
+        choices=["semantic", "hybrid", "query_aware"],
         default="semantic",
         help="Retrieval method to evaluate (default: semantic).",
     )
     parser.add_argument(
         "--cases",
-        default="data/retrieval_eval_cases.csv",
+        default="evaluation/benchmarks/retrieval_benchmark_01.csv",
         help="Path to the CSV test set, relative to the repository root by default.",
     )
     args = parser.parse_args()
@@ -196,14 +207,11 @@ def main() -> None:
     retriever = load_retriever(project_root, mode=args.mode)
     results_df, summary_df = evaluate(retriever, cases, k=args.k)
 
-    output_dir = project_root / "artifacts"
+    output_dir = project_root / "evaluation" / "retrieval" / "results"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Keep semantic output names backward-compatible. Hybrid results get distinct
-    # filenames so running the comparison does not overwrite semantic results.
-    suffix = "_hybrid" if args.mode == "hybrid" else ""
-    results_path = output_dir / f"retrieval_eval{suffix}_results.csv"
-    summary_path = output_dir / f"retrieval_eval{suffix}_summary.csv"
+    results_path = output_dir / f"retrieval_eval_{args.mode}_k{args.k}_results.csv"
+    summary_path = output_dir / f"retrieval_eval_{args.mode}_k{args.k}_summary.csv"
     results_df.to_csv(results_path, index=False)
     summary_df.to_csv(summary_path, index=False)
 

@@ -1,0 +1,411 @@
+{
+  "dataset_name": "career_query_understanding_eval",
+  "version": "1.2",
+  "status": "frozen",
+  "description": "Frozen ground-truth benchmark for evaluating query interpretation in the Career Assistant. Contains 23 manually reviewed career-related queries with expected interpretations. Use this dataset as the reference set when evaluating QueryInterpretation predictions.",
+  "schema": {
+    "answer_shape": [
+      "list",
+      "summary",
+      "detail",
+      "fact",
+      "comparison",
+      "other"
+    ],
+    "breadth": [
+      "broad",
+      "targeted"
+    ],
+    "expected_method": [
+      "deterministic",
+      "llm"
+    ],
+    "user_intent": [
+      "projects",
+      "specific_project",
+      "project_experience",
+      "skills",
+      "work_experience",
+      "education",
+      "achievements",
+      "profile",
+      "other"
+    ]
+  },
+  "annotation_notes": [
+    "This benchmark contains 23 manually reviewed query cases. The expected labels are the ground truth for evaluation.",
+    "Expected interpretation fields mirror QueryInterpretation, except confidence is intentionally omitted because confidence is not a stable human ground-truth label.",
+    "expected_method records the intended routing behavior: clear structural queries should be deterministic; qualified, named-target, or ambiguous queries should use the LLM path.",
+    "user_intent describes what information the user wants and determines the retrieval policy.",
+    "project_experience applies to general experience or capability questions involving a technology, domain, or type of system. Retrieve relevant professional experience first, then relevant personal projects; present these sources separately and do not fabricate missing evidence.",
+    "projects is used for project discovery; specific_project is used for a named project; work_experience is reserved for queries explicitly scoped to professional employment experience.",
+    "topic_constraints preserve the user's wording and may include technologies, domains, named projects, companies, or other subjects that narrow retrieval. There is no separate target field.",
+    "breadth has two values: broad and targeted. broad explores the relevant category comprehensively; targeted focuses on the supplied topic constraints.",
+    "answer_shape describes the expected response structure: list, summary, detail, fact, comparison, or other.",
+    "needs_multiple_examples indicates whether the response is expected to include multiple supporting examples.",
+    "prefer_concrete_projects indicates whether concrete project examples should be prioritized as supporting evidence where relevant.",
+    "difficulty is an estimate of query interpretation/evaluation difficulty, not a measure of the user's experience.",
+    "The per-question category field is intentionally omitted; evaluation-relevant intent and response characteristics are represented by the expected fields."
+  ],
+  "cases": [
+    {
+      "id": "Q01",
+      "query": "What agentic AI systems have I built?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "agentic AI systems"
+        ],
+        "answer_shape": "list",
+        "breadth": "targeted",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q02",
+      "query": "What did I build using LangChain?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "LangChain"
+        ],
+        "answer_shape": "list",
+        "breadth": "targeted",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q03",
+      "query": "Which cloud data tools have I used?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "cloud data tools"
+        ],
+        "answer_shape": "list",
+        "breadth": "broad",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": false,
+        "user_intent": "skills"
+      }
+    },
+    {
+      "id": "Q04",
+      "query": "Tell me about my forecasting experience.",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "forecasting"
+        ],
+        "answer_shape": "summary",
+        "breadth": "targeted",
+        "needs_multiple_examples": false,
+        "prefer_concrete_projects": false,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q05",
+      "query": "What was my role in product taxonomy classification?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "product taxonomy classification"
+        ],
+        "answer_shape": "detail",
+        "breadth": "targeted",
+        "needs_multiple_examples": false,
+        "prefer_concrete_projects": false,
+        "user_intent": "work_experience"
+      }
+    },
+    {
+      "id": "Q06",
+      "query": "What is my educational background and CGPA?",
+      "difficulty": "easy",
+      "expected_method": "deterministic",
+      "expected": {
+        "topic_constraints": [],
+        "answer_shape": "fact",
+        "breadth": "targeted",
+        "needs_multiple_examples": false,
+        "prefer_concrete_projects": false,
+        "user_intent": "education"
+      }
+    },
+    {
+      "id": "Q07",
+      "query": "Which machine learning projects have I completed?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "machine learning"
+        ],
+        "answer_shape": "list",
+        "breadth": "broad",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q08",
+      "query": "What experience do I have with NLP and computer vision?",
+      "difficulty": "hard",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "NLP",
+          "computer vision"
+        ],
+        "answer_shape": "summary",
+        "breadth": "targeted",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q09",
+      "query": "List my projects.",
+      "difficulty": "easy",
+      "expected_method": "deterministic",
+      "expected": {
+        "topic_constraints": [],
+        "answer_shape": "list",
+        "breadth": "broad",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q10",
+      "query": "What skills do I have?",
+      "difficulty": "easy",
+      "expected_method": "deterministic",
+      "expected": {
+        "topic_constraints": [],
+        "answer_shape": "list",
+        "breadth": "broad",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": false,
+        "user_intent": "skills"
+      }
+    },
+    {
+      "id": "Q11",
+      "query": "Summarize my professional experience.",
+      "difficulty": "easy",
+      "expected_method": "deterministic",
+      "expected": {
+        "topic_constraints": [],
+        "answer_shape": "summary",
+        "breadth": "broad",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "work_experience"
+      }
+    },
+    {
+      "id": "Q12",
+      "query": "What are my key achievements?",
+      "difficulty": "hard",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [],
+        "answer_shape": "list",
+        "breadth": "broad",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "achievements"
+      }
+    },
+    {
+      "id": "Q13",
+      "query": "Which projects involved computer vision?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "computer vision"
+        ],
+        "answer_shape": "list",
+        "breadth": "targeted",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "projects"
+      }
+    },
+    {
+      "id": "Q14",
+      "query": "What have I done with PySpark?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "PySpark"
+        ],
+        "answer_shape": "summary",
+        "breadth": "targeted",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q15",
+      "query": "Tell me about the Business Optimizer project.",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "Business Optimizer"
+        ],
+        "answer_shape": "detail",
+        "breadth": "targeted",
+        "needs_multiple_examples": false,
+        "prefer_concrete_projects": true,
+        "user_intent": "specific_project"
+      }
+    },
+    {
+      "id": "Q16",
+      "query": "What was my contribution to the YOLO number recognition project?",
+      "difficulty": "hard",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "YOLO number recognition project",
+          "YOLO"
+        ],
+        "answer_shape": "detail",
+        "breadth": "targeted",
+        "needs_multiple_examples": false,
+        "prefer_concrete_projects": true,
+        "user_intent": "specific_project"
+      }
+    },
+    {
+      "id": "Q17",
+      "query": "Compare my NLP and computer vision projects.",
+      "difficulty": "hard",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "NLP",
+          "computer vision"
+        ],
+        "answer_shape": "comparison",
+        "breadth": "targeted",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q18",
+      "query": "Which projects demonstrate measurable business impact?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "measurable business impact"
+        ],
+        "answer_shape": "list",
+        "breadth": "broad",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "work_experience"
+      }
+    },
+    {
+      "id": "Q19",
+      "query": "What tools did I use for the forecasting pipeline?",
+      "difficulty": "hard",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "forecasting pipeline"
+        ],
+        "answer_shape": "list",
+        "breadth": "targeted",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": false,
+        "user_intent": "skills"
+      }
+    },
+    {
+      "id": "Q20",
+      "query": "What is my CGPA?",
+      "difficulty": "easy",
+      "expected_method": "deterministic",
+      "expected": {
+        "topic_constraints": [],
+        "answer_shape": "fact",
+        "breadth": "targeted",
+        "needs_multiple_examples": false,
+        "prefer_concrete_projects": false,
+        "user_intent": "education"
+      }
+    },
+    {
+      "id": "Q21",
+      "query": "What was my role at TELUS International?",
+      "difficulty": "medium",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "TELUS International"
+        ],
+        "answer_shape": "detail",
+        "breadth": "targeted",
+        "needs_multiple_examples": false,
+        "prefer_concrete_projects": false,
+        "user_intent": "work_experience"
+      }
+    },
+    {
+      "id": "Q22",
+      "query": "What experience do I have building data pipelines?",
+      "difficulty": "hard",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [
+          "data pipelines"
+        ],
+        "answer_shape": "summary",
+        "breadth": "targeted",
+        "needs_multiple_examples": true,
+        "prefer_concrete_projects": true,
+        "user_intent": "project_experience"
+      }
+    },
+    {
+      "id": "Q23",
+      "query": "Give me a brief overview of my career profile.",
+      "difficulty": "easy",
+      "expected_method": "llm",
+      "expected": {
+        "topic_constraints": [],
+        "answer_shape": "summary",
+        "breadth": "broad",
+        "needs_multiple_examples": false,
+        "prefer_concrete_projects": true,
+        "user_intent": "profile"
+      }
+    }
+  ],
+  "benchmark_id": "benchmark_01",
+  "benchmark_name": "Career Query Understanding Benchmark 01"
+}

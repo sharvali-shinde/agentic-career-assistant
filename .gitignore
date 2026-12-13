@@ -1,20 +1,25 @@
+# Environment and Python
 .env
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 *_old.py
 
-# Private source data and evaluation inputs
+# Private source data and profile corpus
 data/*
+!data/.gitkeep
 
-# Generated artifacts and personal profile data
+# Generated artifacts and private indexes/chunks
 artifacts/*.json
 artifacts/**/*.json
 artifacts/career_vector_store/
 artifacts/**/*.pkl
 artifacts/**/*.faiss
 
-# Local evaluation outputs
-# Local retrieval evaluation outputs
-artifacts/retrieval_eval*_results.csv
-artifacts/retrieval_eval*_summary.csv
+# Local evaluation outputs (review before sharing/committing)
+evaluation/**/results/*
+!evaluation/**/results/.gitkeep
+
+# Local model/index artifacts
+*.faiss
+*.pkl

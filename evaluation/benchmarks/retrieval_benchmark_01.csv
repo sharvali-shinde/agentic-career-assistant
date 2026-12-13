@@ -1,0 +1,9 @@
+case_id,category,question,relevant_chunk_ids
+Q01,broad_agentic,What agentic AI systems have I built?,chunk_009;chunk_002;chunk_014;chunk_001
+Q02,framework_exact,What did I build using LangChain?,chunk_002;chunk_014
+Q03,technical_tools,Which cloud data tools have I used?,chunk_003;chunk_008;chunk_014
+Q04,work_experience,Tell me about my forecasting experience.,chunk_003
+Q05,project_detail,What was my role in product taxonomy classification?,chunk_001
+Q06,education,What is my educational background and CGPA?,chunk_007
+Q07,multiple_projects,Which machine learning projects have I completed?,chunk_005;chunk_010;chunk_011;chunk_012
+Q08,related_concepts,What experience do I have with NLP and computer vision?,chunk_005;chunk_008;chunk_012;chunk_014

@@ -15,9 +15,9 @@ class FakeCompletions:
         self.calls.append(kwargs)
         if self.error:
             raise self.error
-        message = SimpleNamespace(content=self.content)
-        choice = SimpleNamespace(message=message)
-        return SimpleNamespace(choices=[choice])
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))]
+        )
 
 
 class FakeClient:
@@ -26,37 +26,49 @@ class FakeClient:
         self.chat = SimpleNamespace(completions=self.completions)
 
 
+def llm_payload(**overrides):
+    payload = {
+        "user_intent": "project_experience",
+        "topic_constraints": ["LangChain"],
+        "answer_shape": "list",
+        "breadth": "targeted",
+        "needs_multiple_examples": True,
+        "prefer_concrete_projects": True,
+        "confidence": 0.9,
+    }
+    payload.update(overrides)
+    return payload
+
+
 class TestDeterministicPath(unittest.TestCase):
     def setUp(self):
         self.analyzer = QueryUnderstanding(use_llm_fallback=False)
 
-    def test_simple_project_discovery_is_deterministic(self):
-        result = self.analyzer.analyze("Which projects have I worked on?")
-        self.assertEqual(result.requested_information, "projects")
-        self.assertEqual(result.answer_shape, "list")
-        self.assertTrue(result.prefer_concrete_projects)
-        self.assertEqual(result.method, "deterministic")
+    def test_frozen_benchmark_deterministic_queries(self):
+        cases = [
+            ("What is my educational background and CGPA?", "education", "fact", "targeted"),
+            ("What is my CGPA?", "education", "fact", "targeted"),
+            ("List my projects.", "project_experience", "list", "broad"),
+            ("What skills do I have?", "skills", "list", "broad"),
+            ("Summarize my professional experience.", "work_experience", "summary", "broad"),
+        ]
+        for query, intent, shape, breadth in cases:
+            with self.subTest(query=query):
+                result = self.analyzer.analyze(query)
+                self.assertEqual(result.user_intent, intent)
+                self.assertEqual(result.answer_shape, shape)
+                self.assertEqual(result.breadth, breadth)
+                self.assertEqual(result.method, "deterministic")
 
-    def test_simple_education_lookup_is_deterministic(self):
-        result = self.analyzer.analyze("What is my CGPA?")
-        self.assertEqual(result.requested_information, "education")
-        self.assertEqual(result.answer_shape, "fact")
-        self.assertFalse(result.prefer_concrete_projects)
-
-    def test_simple_skills_lookup_is_deterministic(self):
-        result = self.analyzer.analyze("What skills do I have?")
-        self.assertEqual(result.requested_information, "skills")
-        self.assertFalse(result.prefer_concrete_projects)
-
-    def test_simple_work_experience_is_project_first(self):
-        result = self.analyzer.analyze("Tell me about my work experience")
-        self.assertEqual(result.requested_information, "work_experience")
-        self.assertTrue(result.prefer_concrete_projects)
-
-    def test_topic_qualified_question_does_not_get_forced_into_rules(self):
-        result = self.analyzer.analyze("What did I build using LangChain?")
-        self.assertEqual(result.method, "safe_fallback")
-        self.assertEqual(result.confidence, 0.15)
+    def test_qualified_and_ambiguous_queries_use_fallback_when_offline(self):
+        queries = [
+            "What did I build using LangChain?",
+            "What are my key achievements?",
+            "Which projects involved computer vision?",
+        ]
+        for query in queries:
+            with self.subTest(query=query):
+                self.assertEqual(self.analyzer.analyze(query).method, "safe_fallback")
 
     def test_empty_query_raises(self):
         with self.assertRaises(ValueError):
@@ -64,90 +76,71 @@ class TestDeterministicPath(unittest.TestCase):
 
 
 class TestLLMFallback(unittest.TestCase):
-    def test_langchain_question_preserves_topic_constraint(self):
-        payload = {
-            "requested_information": "projects",
-            "target": None,
-            "topic_constraints": ["LangChain"],
-            "answer_shape": "list",
-            "breadth": "targeted",
-            "needs_multiple_examples": True,
-            "prefer_concrete_projects": True,
-            "confidence": 0.94,
-        }
-        client = FakeClient(json.dumps(payload))
-        analyzer = QueryUnderstanding(client=client, model="test-model")
+    def test_system_prompt_contains_taxonomy_boundaries_and_few_shot_examples(self):
+        client = FakeClient(json.dumps(llm_payload()))
+        QueryUnderstanding(client=client, model="test-model").analyze(
+            "What experience do I have with LangChain?"
+        )
+        prompt = client.completions.calls[0]["messages"][0]["content"]
+        self.assertIn("projects vs project_experience", prompt)
+        self.assertIn("specific_project", prompt)
+        self.assertIn("topic_constraints", prompt)
+        self.assertIn("What experience do I have with deep learning?", prompt)
+        self.assertIn("measurable business impact", prompt)
+        self.assertIn("confidence", prompt)
 
-        result = analyzer.analyze("What did I build using LangChain?")
-
-        self.assertEqual(result.requested_information, "projects")
+    def test_project_experience_preserves_topic_constraint(self):
+        client = FakeClient(json.dumps(llm_payload()))
+        result = QueryUnderstanding(client=client, model="test-model").analyze(
+            "What did I build using LangChain?"
+        )
+        self.assertEqual(result.user_intent, "project_experience")
         self.assertEqual(result.topic_constraints, ("LangChain",))
         self.assertEqual(result.method, "llm")
         self.assertEqual(client.completions.calls[0]["model"], "test-model")
 
-    def test_specific_project_question_extracts_target(self):
-        payload = {
-            "requested_information": "specific_project",
-            "target": "product taxonomy classification",
-            "topic_constraints": [],
-            "answer_shape": "detail",
-            "breadth": "targeted",
-            "needs_multiple_examples": False,
-            "prefer_concrete_projects": False,
-            "confidence": 0.92,
-        }
-        analyzer = QueryUnderstanding(
+    def test_specific_project_uses_constraint_not_target_field(self):
+        payload = llm_payload(
+            user_intent="specific_project",
+            topic_constraints=["Business Optimizer"],
+            answer_shape="detail",
+            needs_multiple_examples=False,
+        )
+        result = QueryUnderstanding(
             client=FakeClient(json.dumps(payload)), model="test-model"
-        )
-        result = analyzer.analyze(
-            "What was my role in product taxonomy classification?"
-        )
-        self.assertEqual(result.requested_information, "specific_project")
-        self.assertEqual(result.target, "product taxonomy classification")
+        ).analyze("Tell me about the Business Optimizer project.")
+        self.assertEqual(result.user_intent, "specific_project")
+        self.assertEqual(result.topic_constraints, ("Business Optimizer",))
+        self.assertFalse(hasattr(result, "target"))
 
-    def test_cross_domain_experience_question(self):
-        payload = {
-            "requested_information": "work_experience",
-            "target": None,
-            "topic_constraints": ["NLP", "computer vision"],
-            "answer_shape": "summary",
-            "breadth": "cross_cutting",
-            "needs_multiple_examples": True,
-            "prefer_concrete_projects": False,
-            "confidence": 0.9,
-        }
-        analyzer = QueryUnderstanding(
-            client=FakeClient(json.dumps(payload)), model="test-model"
-        )
-        result = analyzer.analyze(
-            "What experience do I have with NLP and computer vision?"
-        )
-        self.assertEqual(result.topic_constraints, ("NLP", "computer vision"))
-        # Broad professional questions enforce the project-first policy.
-        self.assertTrue(result.prefer_concrete_projects)
+    def test_project_experience_is_distinct_from_work_experience(self):
+        project_result = QueryUnderstanding(
+            client=FakeClient(json.dumps(llm_payload(user_intent="project_experience"))),
+            model="test-model",
+        ).analyze("Tell me about my forecasting experience.")
+        work_result = QueryUnderstanding(
+            client=FakeClient(json.dumps(llm_payload(
+                user_intent="work_experience",
+                topic_constraints=["TELUS International"],
+                answer_shape="detail",
+                needs_multiple_examples=False,
+                prefer_concrete_projects=False,
+            ))),
+            model="test-model",
+        ).analyze("What was my role at TELUS International?")
+        self.assertEqual(project_result.user_intent, "project_experience")
+        self.assertEqual(work_result.user_intent, "work_experience")
 
-    def test_machine_learning_projects_keeps_topic_as_free_text(self):
-        payload = {
-            "requested_information": "projects",
-            "target": None,
-            "topic_constraints": ["machine learning"],
-            "answer_shape": "list",
-            "breadth": "broad",
-            "needs_multiple_examples": True,
-            "prefer_concrete_projects": True,
-            "confidence": 0.91,
-        }
-        analyzer = QueryUnderstanding(
-            client=FakeClient(json.dumps(payload)), model="test-model"
-        )
-        result = analyzer.analyze("Which machine learning projects have I completed?")
-        self.assertEqual(result.topic_constraints, ("machine learning",))
-        self.assertTrue(result.prefer_concrete_projects)
+    def test_only_benchmark_breadth_values_are_accepted(self):
+        result = QueryUnderstanding(
+            client=FakeClient(json.dumps(llm_payload(breadth="not_a_valid_value"))),
+            model="test-model",
+        ).analyze("Compare my NLP and computer vision projects.")
+        self.assertEqual(result.breadth, "targeted")
 
     def test_invalid_model_fields_are_normalized(self):
         payload = {
-            "requested_information": "some_new_category",
-            "target": 123,
+            "user_intent": "new_category",
             "topic_constraints": "not a list",
             "answer_shape": "paragraphs",
             "breadth": "huge",
@@ -155,43 +148,35 @@ class TestLLMFallback(unittest.TestCase):
             "prefer_concrete_projects": "yes",
             "confidence": "high",
         }
-        analyzer = QueryUnderstanding(
+        result = QueryUnderstanding(
             client=FakeClient(json.dumps(payload)), model="test-model"
-        )
-        result = analyzer.analyze("A complex career question involving several things")
-        self.assertEqual(result.requested_information, "other")
-        self.assertIsNone(result.target)
+        ).analyze("A complex career question involving several things")
+        self.assertEqual(result.user_intent, "other")
         self.assertEqual(result.topic_constraints, ())
         self.assertEqual(result.answer_shape, "other")
         self.assertEqual(result.breadth, "targeted")
         self.assertFalse(result.needs_multiple_examples)
+        self.assertFalse(result.prefer_concrete_projects)
 
-    def test_llm_failure_returns_low_confidence_safe_fallback(self):
-        analyzer = QueryUnderstanding(
+    def test_skills_and_education_cannot_be_forced_project_first(self):
+        for intent in ("skills", "education"):
+            with self.subTest(intent=intent):
+                result = QueryUnderstanding(
+                    client=FakeClient(json.dumps(llm_payload(
+                        user_intent=intent, prefer_concrete_projects=True
+                    ))),
+                    model="test-model",
+                ).analyze("A qualified question about my background")
+                self.assertFalse(result.prefer_concrete_projects)
+
+    def test_llm_failure_returns_safe_fallback(self):
+        result = QueryUnderstanding(
             client=FakeClient(error=RuntimeError("temporary outage")),
             model="test-model",
-        )
-        result = analyzer.analyze("What did I build using LangChain?")
+        ).analyze("What did I build using LangChain?")
         self.assertEqual(result.method, "safe_fallback")
         self.assertEqual(result.confidence, 0.15)
-        self.assertTrue(result.prefer_concrete_projects)
-
-    def test_explicit_skills_request_is_not_overridden_by_project_policy(self):
-        payload = {
-            "requested_information": "skills",
-            "target": None,
-            "topic_constraints": ["cloud data tools"],
-            "answer_shape": "list",
-            "breadth": "broad",
-            "needs_multiple_examples": True,
-            "prefer_concrete_projects": True,
-            "confidence": 0.9,
-        }
-        analyzer = QueryUnderstanding(
-            client=FakeClient(json.dumps(payload)), model="test-model"
-        )
-        result = analyzer.analyze("Which cloud data tools have I used?")
-        self.assertFalse(result.prefer_concrete_projects)
+        self.assertEqual(result.user_intent, "profile")
 
 
 if __name__ == "__main__":

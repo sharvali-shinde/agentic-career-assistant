@@ -137,3 +137,124 @@ class HybridCareerRetriever:
             results.append(result)
 
         return results
+
+
+class QueryAwareHybridCareerRetriever(HybridCareerRetriever):
+    """Query-weighted RRF plus runtime evidence-metadata reranking.
+
+    The original HybridCareerRetriever remains unchanged and is still the
+    baseline. This subclass enriches in-memory document dictionaries only; it
+    does not write metadata to or rebuild the FAISS index.
+    """
+
+    def __init__(
+        self,
+        index_path: str | Path = "artifacts/career_vector_store",
+        embedding_model: str = "text-embedding-3-small",
+        rrf_k: int = 60,
+        metadata_weight: float = 0.0025,
+    ) -> None:
+        if metadata_weight < 0:
+            raise ValueError("metadata_weight must be non-negative.")
+
+        super().__init__(
+            index_path=index_path,
+            embedding_model=embedding_model,
+            rrf_k=rrf_k,
+        )
+
+        from app.query_analyzer import QueryAnalyzer, derive_runtime_metadata
+
+        self.query_analyzer = QueryAnalyzer()
+        self.metadata_weight = metadata_weight
+
+        # Runtime-only enrichment: original FAISS metadata and source documents
+        # remain unchanged. BM25 was built from the same unchanged text fields.
+        self.documents = [
+            {
+                **document,
+                "derived_metadata": derive_runtime_metadata(document),
+            }
+            for document in self.documents
+        ]
+        self._documents_by_key = {
+            self._key(document): document for document in self.documents
+        }
+
+    def search(self, query: str, k: int = 4) -> list[dict[str, Any]]:
+        """Retrieve using query-dependent weighted RRF and evidence metadata."""
+        from app.query_analyzer import metadata_relevance_score, weighted_rrf_score
+
+        if not query or not query.strip():
+            raise ValueError("Query must not be empty.")
+        if k < 1:
+            raise ValueError("k must be at least 1.")
+
+        analysis = self.query_analyzer.analyze(query)
+        query_tokens = tokenize(query)
+        if not query_tokens:
+            raise ValueError("Query contains no searchable word tokens.")
+
+        corpus_size = len(self.documents)
+        result_count = min(k, corpus_size)
+
+        semantic_results = self.semantic_retriever.search(query, k=corpus_size)
+        semantic_ranks: dict[str, int] = {}
+        for rank, document in enumerate(semantic_results, start=1):
+            key = self._key(document)
+            semantic_ranks[key] = rank
+
+        bm25_scores = self.bm25.get_scores(query_tokens)
+        bm25_order = sorted(
+            range(corpus_size),
+            key=lambda index: (-float(bm25_scores[index]), index),
+        )
+        bm25_ranks = {
+            self._key(self.documents[index]): rank
+            for rank, index in enumerate(bm25_order, start=1)
+        }
+
+        # Candidate union makes the implementation safe if either retriever
+        # later returns fewer than the full corpus.
+        candidate_keys = set(semantic_ranks) | set(bm25_ranks)
+        ranked_results: list[tuple[float, str, dict[str, Any]]] = []
+
+        for key in candidate_keys:
+            document = self._documents_by_key.get(key)
+            if document is None:
+                continue
+
+            weighted_score = weighted_rrf_score(
+                semantic_rank=semantic_ranks.get(key),
+                bm25_rank=bm25_ranks.get(key),
+                semantic_weight=analysis.semantic_weight,
+                bm25_weight=analysis.bm25_weight,
+                rrf_k=self.rrf_k,
+            )
+            metadata_score, matched_evidence, matched_entities = metadata_relevance_score(
+                document,
+                analysis,
+            )
+            final_score = weighted_score + self.metadata_weight * metadata_score
+
+            result = dict(document)
+            result.update(
+                {
+                    "weighted_rrf_score": weighted_score,
+                    "metadata_score": metadata_score,
+                    "query_aware_score": final_score,
+                    "semantic_rank": semantic_ranks.get(key),
+                    "bm25_rank": bm25_ranks.get(key),
+                    "query_intents": list(analysis.intents),
+                    "query_scope": analysis.scope,
+                    "semantic_weight": analysis.semantic_weight,
+                    "bm25_weight": analysis.bm25_weight,
+                    "metadata_weight": self.metadata_weight,
+                    "matched_evidence": matched_evidence,
+                    "matched_entities": matched_entities,
+                }
+            )
+            ranked_results.append((final_score, key, result))
+
+        ranked_results.sort(key=lambda item: (-item[0], item[1]))
+        return [item[2] for item in ranked_results[:result_count]]
