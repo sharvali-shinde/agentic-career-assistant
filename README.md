@@ -1,3 +1,10 @@
+---
+title: career_chatbot
+app_file: app.py
+sdk: gradio
+sdk_version: 5.34.2
+---
+
 # Career Assistant
 
 A career-profile assistant built with Python, LangChain, OpenAI APIs, and retrieval-augmented generation.
@@ -27,7 +34,71 @@ The interpretation schema includes `user_intent`, `topic_constraints`, `answer_s
 
 The intent taxonomy distinguishes project discovery, a named project, general project experience, skills, professional work experience, education, achievements, and profile information.
 
-**Integration status:** Query understanding and query-aware hybrid retrieval have been implemented and evaluated as components. Wiring the interpretation and retrieval scope into the end-to-end agent flow in `app/agent.py` remains the next integration milestone. Component-level evaluation should not be interpreted as proof that the conversational agent already uses query-aware retrieval end to end.
+**Integration status:** Query understanding and query-aware hybrid retrieval are integrated into the end-to-end workflow orchestrated by `WorkflowOrchestrator`. The query interpretation informs retrieval, retrieved evidence is formatted as context, and the agent generates the final answer.
+
+### End-to-end workflow
+
+The `WorkflowOrchestrator` coordinates the conversational request through these stages:
+
+1. Query understanding
+2. Query-aware hybrid retrieval
+3. Retrieved-context formatting
+4. Agent response generation, including LLM completion and tool execution when requested
+
+### Observability and tracing
+
+The application uses **OpenTelemetry** for end-to-end distributed tracing and **Jaeger** as the local trace viewer.
+
+Tracing is initialized when the application starts. The OpenTelemetry SDK creates a root span for each chat request and child spans for the main workflow stages and their instrumented operations.
+
+Instrumented operations include:
+
+- **Workflow:** `career_assistant.chat`
+- **Query understanding:** deterministic analysis, LLM fallback, and safe fallback when used
+- **Hybrid retrieval:** query analysis, semantic search, BM25 search, weighted RRF fusion, and metadata reranking
+- **Context formatting**
+- **Agent:** LLM completion and tool execution
+
+The spans capture operational metadata such as stage duration, result counts, model name, finish reason, token usage when available, and success or failure status. User prompts, retrieved text, tool arguments, and tool results are not intentionally recorded as span attributes.
+
+#### Run Jaeger locally
+
+Jaeger runs locally through Docker Compose. From the project root:
+
+```bash
+docker compose up -d
+```
+
+The Compose configuration exposes:
+
+- `16686` — Jaeger web UI
+- `4318` — OTLP HTTP receiver used by the application
+
+Open the Jaeger UI:
+
+[http://localhost:16686](http://localhost:16686)
+
+Select the `agentic-career-assistant` service and click **Find Traces** to inspect recent requests, span hierarchies, durations, and attributes.
+
+Stop Jaeger when it is no longer needed:
+
+```bash
+docker compose down
+```
+
+The application exports spans to the local OTLP HTTP endpoint:
+
+```text
+http://localhost:4318/v1/traces
+```
+
+The tracing dependencies are listed in `requirements.txt`. Install them with the rest of the project dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Jaeger is a local development trace backend in this setup; it is not a production deployment or a metrics/dashboard stack.
 
 ## Evaluation overview
 

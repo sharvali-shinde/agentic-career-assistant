@@ -1,12 +1,33 @@
-
 import re
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
+from opentelemetry.trace import Status, StatusCode
 from rank_bm25 import BM25Okapi
 
+from app.instrumentation.tracing import get_tracer
 from app.vector_store import CareerRetriever
+
+
+tracer = get_tracer(__name__)
+
+
+@contextmanager
+def _instrumented_span(name: str) -> Iterator[Any]:
+    """Create a span without exporting exception messages or stack traces."""
+    with tracer.start_as_current_span(
+        name,
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        try:
+            yield span
+        except Exception as exc:
+            span.set_attribute("error.type", type(exc).__name__)
+            span.set_status(Status(StatusCode.ERROR))
+            raise
 
 
 def tokenize(text: str) -> list[str]:
@@ -190,7 +211,18 @@ class QueryAwareHybridCareerRetriever(HybridCareerRetriever):
         if k < 1:
             raise ValueError("k must be at least 1.")
 
-        analysis = self.query_analyzer.analyze(query)
+        # 1. Analyze the query and determine retrieval strategy.
+        with _instrumented_span("retrieval.query_analysis") as span:
+            analysis = self.query_analyzer.analyze(query)
+            span.set_attribute("query.intent_count", len(analysis.intents))
+            span.set_attribute("query.scope", str(analysis.scope))
+            span.set_attribute(
+                "retrieval.semantic_weight", analysis.semantic_weight
+            )
+            span.set_attribute(
+                "retrieval.bm25_weight", analysis.bm25_weight
+            )
+
         query_tokens = tokenize(query)
         if not query_tokens:
             raise ValueError("Query contains no searchable word tokens.")
@@ -198,63 +230,115 @@ class QueryAwareHybridCareerRetriever(HybridCareerRetriever):
         corpus_size = len(self.documents)
         result_count = min(k, corpus_size)
 
-        semantic_results = self.semantic_retriever.search(query, k=corpus_size)
-        semantic_ranks: dict[str, int] = {}
-        for rank, document in enumerate(semantic_results, start=1):
-            key = self._key(document)
-            semantic_ranks[key] = rank
+        # 2. Semantic retrieval.
+        with _instrumented_span("retrieval.semantic_search") as span:
+            semantic_results = self.semantic_retriever.search(
+                query, k=corpus_size
+            )
+            semantic_ranks: dict[str, int] = {}
+            for rank, document in enumerate(semantic_results, start=1):
+                key = self._key(document)
+                semantic_ranks[key] = rank
 
-        bm25_scores = self.bm25.get_scores(query_tokens)
-        bm25_order = sorted(
-            range(corpus_size),
-            key=lambda index: (-float(bm25_scores[index]), index),
-        )
-        bm25_ranks = {
-            self._key(self.documents[index]): rank
-            for rank, index in enumerate(bm25_order, start=1)
-        }
+            span.set_attribute(
+                "retrieval.semantic.result_count", len(semantic_results)
+            )
+            span.set_attribute("retrieval.corpus_size", corpus_size)
 
-        # Candidate union makes the implementation safe if either retriever
-        # later returns fewer than the full corpus.
+        # 3. BM25 lexical retrieval and ranking.
+        with _instrumented_span("retrieval.bm25_search") as span:
+            bm25_scores = self.bm25.get_scores(query_tokens)
+            bm25_order = sorted(
+                range(corpus_size),
+                key=lambda index: (-float(bm25_scores[index]), index),
+            )
+            bm25_ranks = {
+                self._key(self.documents[index]): rank
+                for rank, index in enumerate(bm25_order, start=1)
+            }
+            span.set_attribute(
+                "retrieval.bm25.ranked_document_count", len(bm25_ranks)
+            )
+            span.set_attribute(
+                "retrieval.query_token_count", len(query_tokens)
+            )
+
+        # 4. Candidate union and query-weighted RRF scoring.
         candidate_keys = set(semantic_ranks) | set(bm25_ranks)
-        ranked_results: list[tuple[float, str, dict[str, Any]]] = []
+        weighted_candidates: list[
+            tuple[float, str, dict[str, Any]]
+        ] = []
 
-        for key in candidate_keys:
-            document = self._documents_by_key.get(key)
-            if document is None:
-                continue
+        with _instrumented_span("retrieval.weighted_rrf_fusion") as span:
+            for key in candidate_keys:
+                document = self._documents_by_key.get(key)
+                if document is None:
+                    continue
 
-            weighted_score = weighted_rrf_score(
-                semantic_rank=semantic_ranks.get(key),
-                bm25_rank=bm25_ranks.get(key),
-                semantic_weight=analysis.semantic_weight,
-                bm25_weight=analysis.bm25_weight,
-                rrf_k=self.rrf_k,
+                weighted_score = weighted_rrf_score(
+                    semantic_rank=semantic_ranks.get(key),
+                    bm25_rank=bm25_ranks.get(key),
+                    semantic_weight=analysis.semantic_weight,
+                    bm25_weight=analysis.bm25_weight,
+                    rrf_k=self.rrf_k,
+                )
+                weighted_candidates.append((weighted_score, key, document))
+
+            span.set_attribute(
+                "retrieval.candidate_count", len(weighted_candidates)
             )
-            metadata_score, matched_evidence, matched_entities = metadata_relevance_score(
-                document,
-                analysis,
-            )
-            final_score = weighted_score + self.metadata_weight * metadata_score
+            span.set_attribute("retrieval.rrf_k", self.rrf_k)
 
-            result = dict(document)
-            result.update(
-                {
-                    "weighted_rrf_score": weighted_score,
-                    "metadata_score": metadata_score,
-                    "query_aware_score": final_score,
-                    "semantic_rank": semantic_ranks.get(key),
-                    "bm25_rank": bm25_ranks.get(key),
-                    "query_intents": list(analysis.intents),
-                    "query_scope": analysis.scope,
-                    "semantic_weight": analysis.semantic_weight,
-                    "bm25_weight": analysis.bm25_weight,
-                    "metadata_weight": self.metadata_weight,
-                    "matched_evidence": matched_evidence,
-                    "matched_entities": matched_entities,
-                }
-            )
-            ranked_results.append((final_score, key, result))
+        # 5. Rerank candidates using structural evidence metadata.
+        with _instrumented_span("retrieval.metadata_reranking") as span:
+            ranked_results: list[
+                tuple[float, str, dict[str, Any]]
+            ] = []
+            metadata_match_count = 0
 
-        ranked_results.sort(key=lambda item: (-item[0], item[1]))
-        return [item[2] for item in ranked_results[:result_count]]
+            for weighted_score, key, document in weighted_candidates:
+                metadata_score, matched_evidence, matched_entities = (
+                    metadata_relevance_score(document, analysis)
+                )
+                if matched_evidence:
+                    metadata_match_count += 1
+
+                final_score = (
+                    weighted_score + self.metadata_weight * metadata_score
+                )
+
+                result = dict(document)
+                result.update(
+                    {
+                        "weighted_rrf_score": weighted_score,
+                        "metadata_score": metadata_score,
+                        "query_aware_score": final_score,
+                        "semantic_rank": semantic_ranks.get(key),
+                        "bm25_rank": bm25_ranks.get(key),
+                        "query_intents": list(analysis.intents),
+                        "query_scope": analysis.scope,
+                        "semantic_weight": analysis.semantic_weight,
+                        "bm25_weight": analysis.bm25_weight,
+                        "metadata_weight": self.metadata_weight,
+                        "matched_evidence": matched_evidence,
+                        "matched_entities": matched_entities,
+                    }
+                )
+                ranked_results.append((final_score, key, result))
+
+            ranked_results.sort(key=lambda item: (-item[0], item[1]))
+            results = [
+                item[2] for item in ranked_results[:result_count]
+            ]
+
+            span.set_attribute(
+                "retrieval.metadata_match_count", metadata_match_count
+            )
+            span.set_attribute(
+                "retrieval.metadata_weight", self.metadata_weight
+            )
+            span.set_attribute(
+                "retrieval.final_result_count", len(results)
+            )
+
+        return results

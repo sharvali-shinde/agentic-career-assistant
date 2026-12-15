@@ -1,0 +1,9 @@
+services:
+  jaeger:
+    image: jaegertracing/jaeger:latest
+    container_name: career-assistant-jaeger
+    ports:
+      - "16686:16686"  # Jaeger UI
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+    restart: unless-stopped

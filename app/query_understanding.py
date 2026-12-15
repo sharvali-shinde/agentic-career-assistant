@@ -12,7 +12,12 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
+from opentelemetry.trace import Status, StatusCode
+
+from app.instrumentation.tracing import get_tracer
+
 logger = logging.getLogger(__name__)
+tracer = get_tracer(__name__)
 
 UserIntent = Literal[
     "projects",
@@ -199,22 +204,82 @@ class QueryUnderstanding:
 
         return None
 
+    @staticmethod
+    def _mark_span_error(span: Any, exc: Exception) -> None:
+        """Mark a failed operation without exporting exception contents."""
+        span.set_attribute("error.type", type(exc).__name__)
+        span.set_status(Status(StatusCode.ERROR))
+
     def analyze(self, query: str) -> QueryInterpretation:
         if not query or not query.strip():
             raise ValueError("Query must not be empty.")
 
-        deterministic = self._deterministic(query)
+        # The orchestrator owns the request-level query_understanding span.
+        # These child spans expose the internal decision path without changing
+        # the interpretation schema or the fallback behaviour.
+        with tracer.start_as_current_span(
+            "query_understanding.deterministic_analysis"
+        ) as span:
+            try:
+                deterministic = self._deterministic(query)
+                span.set_attribute(
+                    "query.deterministic_match",
+                    deterministic is not None,
+                )
+                if deterministic is not None:
+                    span.set_attribute("query.analysis_method", "deterministic")
+                    span.set_attribute("query.intent", deterministic.user_intent)
+                    span.set_attribute("query.confidence", deterministic.confidence)
+            except Exception as exc:
+                self._mark_span_error(span, exc)
+                raise
+
         if deterministic is not None:
             return deterministic
 
         if not self.use_llm_fallback:
-            return self._safe_fallback()
+            with tracer.start_as_current_span(
+                "query_understanding.safe_fallback"
+            ) as span:
+                result = self._safe_fallback()
+                span.set_attribute("query.fallback_reason", "llm_fallback_disabled")
+                span.set_attribute("query.analysis_method", result.method)
+                return result
 
         try:
-            return self._analyze_with_llm(query)
+            with tracer.start_as_current_span(
+                "query_understanding.llm_fallback"
+            ) as span:
+                try:
+                    result = self._analyze_with_llm(query)
+                    span.set_attribute("query.analysis_method", result.method)
+                    span.set_attribute("query.intent", result.user_intent)
+                    span.set_attribute("query.confidence", result.confidence)
+                    span.set_attribute(
+                        "query.topic_constraint_count",
+                        len(result.topic_constraints),
+                    )
+                    return result
+                except Exception as exc:
+                    self._mark_span_error(span, exc)
+                    raise
         except Exception as exc:
-            logger.exception("Query understanding failed; using safe fallback: %s", exc)
-            return self._safe_fallback()
+            # The LLM failure is an expected, handled fallback path. Keep the
+            # failed child span for diagnosis while marking fallback success.
+            logger.exception(
+                "Query understanding failed; using safe fallback: %s", exc
+            )
+            with tracer.start_as_current_span(
+                "query_understanding.safe_fallback"
+            ) as span:
+                span.set_attribute(
+                    "query.fallback_reason",
+                    type(exc).__name__,
+                )
+                result = self._safe_fallback()
+                span.set_attribute("query.analysis_method", result.method)
+                span.set_attribute("query.confidence", result.confidence)
+                return result
 
     def _get_client_and_model(self) -> tuple[Any, str]:
         # Injected clients/models keep unit tests independent of app.config and
