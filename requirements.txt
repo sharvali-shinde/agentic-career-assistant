@@ -11,3 +11,7 @@ langchain-openai
 langchain-community
 faiss-cpu
 rank-bm25
+
+# OpenTelemetry dependencies
+opentelemetry-api 
+opentelemetry-sdk

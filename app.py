@@ -1,10 +1,13 @@
 import gradio as gr
 
-from app.agent import CareerAgent
+from app.observability import initialize_observability
+from app.workflow_orchestrator import WorkflowOrchestrator
 
 
-agent = CareerAgent()
+initialize_observability()
+
+orchestrator = WorkflowOrchestrator()
 
 gr.ChatInterface(
-    agent.chat,
+    orchestrator.chat,
 ).launch()
