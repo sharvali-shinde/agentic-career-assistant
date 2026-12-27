@@ -288,3 +288,78 @@ Before sharing or committing outputs, inspect them for personal information. Do 
 - Evaluation outputs containing personal career information.
 
 For public reproduction, use synthetic or explicitly approved profile data and create a matching relevance-labelled retrieval benchmark. The commands above remain the same; update the local source paths and benchmark paths as appropriate.
+
+
+## 11. Final integrated retrieval check
+
+After the local index and source corpus are configured, run the final query-aware retrieval evaluation: 
+
+```bash
+python -m app.evaluation --mode query_aware --k 4
+```
+
+The default run uses `evaluation/benchmarks/retrieval_benchmark_01.csv` and writes the per-question results and aggregate summary to `evaluation/retrieval/results/`. The reference run on the current eight-question benchmark reported:
+
+| Metric | Result |
+| --- | ---: |
+| Hit Rate@4 | 1.000 |
+| Mean Precision@4 | 0.344 |
+| Mean Recall@4 | 0.677 |
+| MRR | 0.906 |
+
+These values are specific to the current private profile corpus, chunk IDs, and manually assigned relevance labels. A different corpus or chunking strategy requires a matching benchmark and should not be expected to reproduce these numbers.
+
+## 12. OpenTelemetry and Jaeger verification
+
+Start the local Jaeger service from the repository root:
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+Launch the Gradio application in a separate terminal:
+
+```bash
+python app.py
+```
+
+Submit a representative career-profile question, then open [http://localhost:16686](http://localhost:16686). Select the `agentic-career-assistant` service and inspect the latest trace. The workflow should include the root `career_assistant.chat` span and child spans for query understanding, hybrid retrieval, context formatting, and answer generation. Retrieval instrumentation may include query analysis, semantic search, BM25 search, weighted RRF fusion, and metadata reranking.
+
+Inspect span attributes for operational metadata such as query-analysis method and confidence, retrieval corpus/result counts, model/provider, finish reason, and token usage when available. Avoid recording prompts, retrieved document text, tool arguments, or tool results as span attributes.
+
+Stop the local Jaeger service when finished:
+
+```bash
+docker compose down
+```
+
+The checked-in setup is intended for local development tracing. A captured development trace is useful for inspecting span structure and diagnosing individual requests, but a single trace is not a statistically meaningful latency benchmark.
+
+## 13. Exception handling and regression verification
+
+Workflow and agent failures are propagated rather than silently treated as successful responses. The affected stage span is marked with OpenTelemetry `StatusCode.ERROR` and an `error.type` attribute; the root `career_assistant.chat` span is also marked as failed when an orchestrated stage raises. Exception details and stack traces are not intentionally exported as span attributes.
+
+Run the workflow-orchestrator tests and full suite with:
+
+```bash
+python -m pytest tests\test_workflow_orchestrator.py -q
+python -m pytest -q
+```
+
+The workflow failure regression test injects a controlled query-understanding exception and checks that both the failing stage span and root chat span receive error status and the exception type. It uses an in-memory span exporter, so it does not require a live Jaeger instance or an external API call. The full test suite should be run before committing changes.
+
+## 14. Performance measurement and future latency work
+
+The Jaeger trace is currently used for stage-level diagnosis, not as a substitute for a repeatable performance benchmark. One local Gradio request produced an approximately 8.3-second end-to-end trace. This is a single observation under development conditions and does not establish an average or p95 latency.
+
+Before optimizing latency, collect repeated measurements over representative query categories and report at least median and p95 end-to-end duration, plus stage-level timing distributions. Use the traces to determine whether query understanding, retrieval, context formatting, or answer generation is the dominant cost across the sample.
+
+Potential follow-up experiments include:
+
+- Measure deterministic query-understanding routing coverage and the frequency/cost of LLM fallback; evaluate caching only with explicit invalidation and privacy rules.
+- Profile semantic retrieval, BM25, weighted RRF, and metadata reranking independently; preserve retrieval-quality metrics when testing changes.
+- Evaluate context/response caching with safeguards for profile changes and user-specific content.
+- Add concurrency/load tests, timeout and retry policies, and dependency-failure tests before production deployment.
+
+Treat these as future work, not implemented capabilities. Do not claim a latency improvement until it is supported by repeatable measurements under comparable conditions.

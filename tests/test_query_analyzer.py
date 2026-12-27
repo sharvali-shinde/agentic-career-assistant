@@ -136,3 +136,38 @@ class TestScoring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestQueryInterpretationAdapter(unittest.TestCase):
+    def test_specific_project_interpretation_drives_targeted_retrieval(self):
+        interpretation = {
+            "user_intent": "specific_project",
+            "topic_constraints": ["Demand Planning Optimizer"],
+            "breadth": "targeted",
+        }
+        result = QueryAnalyzer().analyze_interpretation(interpretation)
+        self.assertEqual(result.intents, ("project_detail",))
+        self.assertEqual(result.scope, "targeted")
+        self.assertIn("project", result.preferred_evidence)
+        self.assertEqual(result.entities, ("Demand Planning Optimizer",))
+        self.assertAlmostEqual(result.semantic_weight + result.bm25_weight, 1.0)
+
+    def test_skills_interpretation_does_not_prefer_project_only_evidence(self):
+        result = QueryAnalyzer().analyze_interpretation({
+            "user_intent": "skills",
+            "topic_constraints": ["LangChain"],
+            "breadth": "targeted",
+        })
+        self.assertEqual(result.intents, ("skills_lookup",))
+        self.assertEqual(result.scope, "targeted")
+        self.assertIn("skills", result.preferred_evidence)
+        self.assertEqual(result.entities, ("LangChain",))
+
+    def test_unknown_intent_uses_safe_profile_policy(self):
+        result = QueryAnalyzer().analyze_interpretation({"user_intent": "unknown"})
+        self.assertEqual(result.intents, ("profile_lookup",))
+        self.assertEqual(result.scope, "broad")
+
+    def test_invalid_interpretation_type_raises(self):
+        with self.assertRaises(TypeError):
+            QueryAnalyzer().analyze_interpretation("skills")

@@ -64,3 +64,56 @@ def test_search_rejects_invalid_k():
         assert "at least 1" in str(exc)
     else:
         raise AssertionError("Expected ValueError for k=0")
+
+
+def test_query_aware_retriever_uses_upstream_interpretation():
+    from app.hybrid_retrieval import QueryAwareHybridCareerRetriever
+    from app.query_analyzer import QueryAnalyzer
+
+    retriever = QueryAwareHybridCareerRetriever.__new__(QueryAwareHybridCareerRetriever)
+    retriever.rrf_k = 60
+    retriever.metadata_weight = 0.0025
+    retriever.query_analyzer = QueryAnalyzer()
+    retriever.documents = [
+        {
+            "chunk_id": "skills-1",
+            "text": "LangChain and Python skills",
+            "derived_metadata": {"tags": ["skills"]},
+        },
+        {
+            "chunk_id": "project-1",
+            "text": "Built a LangChain application",
+            "derived_metadata": {"tags": ["project", "work_experience"]},
+        },
+    ]
+    retriever._documents_by_key = {
+        retriever._key(document): document for document in retriever.documents
+    }
+
+    class FakeSemanticRetriever:
+        def search(self, query, k):
+            return retriever.documents
+
+    class FakeBM25:
+        def get_scores(self, tokens):
+            return [2.0, 1.0]
+
+    retriever.semantic_retriever = FakeSemanticRetriever()
+    retriever.bm25 = FakeBM25()
+
+    results = retriever.search(
+        query="What experience do I have with LangChain?",
+        k=2,
+        query_interpretation={
+            "user_intent": "skills",
+            "topic_constraints": ["LangChain"],
+            "breadth": "targeted",
+        },
+    )
+
+    assert results
+    assert all(item["query_intents"] == ["skills_lookup"] for item in results)
+    assert all(item["query_scope"] == "targeted" for item in results)
+    assert all(item["query_topic_constraints"] == ["LangChain"] for item in results)
+    assert all(item["semantic_weight"] == 0.45 for item in results)
+    assert all(item["bm25_weight"] == 0.55 for item in results)

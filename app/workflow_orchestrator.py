@@ -7,8 +7,6 @@ from typing import Any
 
 from opentelemetry.trace import Status, StatusCode
 
-from app.agent import CareerAgent
-from app.hybrid_retrieval import QueryAwareHybridCareerRetriever
 from app.instrumentation.tracing import get_tracer
 from app.query_understanding import QueryUnderstanding
 
@@ -29,8 +27,17 @@ class WorkflowOrchestrator:
         if top_k < 1:
             raise ValueError("top_k must be at least 1.")
 
-        self.agent = agent or CareerAgent()
-        self.retriever = retriever or QueryAwareHybridCareerRetriever()
+        if agent is None:
+            from app.agent import CareerAgent
+
+            agent = CareerAgent()
+        if retriever is None:
+            from app.hybrid_retrieval import QueryAwareHybridCareerRetriever
+
+            retriever = QueryAwareHybridCareerRetriever()
+
+        self.agent = agent
+        self.retriever = retriever
         self.query_understanding = (
             query_understanding or QueryUnderstanding()
         )
@@ -152,6 +159,7 @@ Content:
                         retrieved_chunks = self.retriever.search(
                             query=message,
                             k=self.top_k,
+                            query_interpretation=interpretation.to_dict(),
                         )
 
                         span.set_attribute(
@@ -161,6 +169,10 @@ Content:
                         span.set_attribute(
                             "retrieval.result_count",
                             len(retrieved_chunks),
+                        )
+                        span.set_attribute(
+                            "retrieval.query_interpretation_forwarded",
+                            True,
                         )
 
                     except Exception as exc:

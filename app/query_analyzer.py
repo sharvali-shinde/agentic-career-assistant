@@ -45,6 +45,48 @@ def _unique(items: Iterable[str]) -> tuple[str, ...]:
 class QueryAnalyzer:
     """Classify what kind of career evidence the user wants to retrieve."""
 
+    def analyze_interpretation(self, interpretation: Any) -> QueryAnalysis:
+        """Translate the upstream query-understanding plan into retrieval policy.
+
+        QueryUnderstanding owns semantic intent and topic extraction; this
+        adapter maps that intent onto the retriever's structural evidence
+        preferences and RRF weights. The original query remains the search
+        text, so its topic constraints are still present in semantic/BM25 search.
+        """
+        if hasattr(interpretation, "to_dict"):
+            payload = interpretation.to_dict()
+        elif isinstance(interpretation, dict):
+            payload = interpretation
+        else:
+            raise TypeError("interpretation must be a mapping or expose to_dict().")
+
+        intent = payload.get("user_intent", "other")
+        policies = {
+            "education": (("education_lookup",), "targeted", ("education",), 0.35, 0.65),
+            "skills": (("skills_lookup",), "broad", ("skills", "work_experience", "project", "profile_summary"), 0.45, 0.55),
+            "achievements": (("impact_lookup",), "broad", ("quantified_evidence", "project", "work_experience"), 0.55, 0.45),
+            "work_experience": (("experience_lookup",), "broad", ("work_experience", "project", "skills", "profile_summary"), 0.60, 0.40),
+            "projects": (("project_discovery",), "broad", ("project", "work_experience", "profile_summary"), 0.65, 0.35),
+            "specific_project": (("project_detail",), "targeted", ("project", "work_experience", "profile_summary"), 0.55, 0.45),
+            "project_experience": (("project_experience",), payload.get("breadth", "broad"), ("work_experience", "project", "skills", "profile_summary"), 0.55, 0.45),
+            "profile": (("profile_lookup",), "broad", ("profile_summary", "work_experience", "project", "skills", "education"), 0.55, 0.45),
+            "other": (("profile_lookup",), "broad", ("profile_summary", "work_experience", "project", "skills", "education"), 0.55, 0.45),
+        }
+        intents, default_scope, evidence, semantic_weight, bm25_weight = policies.get(
+            intent, policies["other"]
+        )
+        breadth = payload.get("breadth", default_scope)
+        scope = breadth if breadth in {"broad", "targeted"} else default_scope
+
+        return QueryAnalysis(
+            intents=intents,
+            entities=tuple(str(item) for item in payload.get("topic_constraints", ()) if item),
+            scope=scope,
+            preferred_evidence=_unique(evidence),
+            semantic_weight=semantic_weight,
+            bm25_weight=bm25_weight,
+        )
+
     def analyze(self, query: str) -> QueryAnalysis:
         if not query or not query.strip():
             raise ValueError("Query must not be empty.")

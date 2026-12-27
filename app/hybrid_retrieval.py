@@ -5,11 +5,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from opentelemetry.trace import Status, StatusCode
-from rank_bm25 import BM25Okapi
-
 from app.instrumentation.tracing import get_tracer
-from app.vector_store import CareerRetriever
-
 
 tracer = get_tracer(__name__)
 
@@ -48,6 +44,11 @@ class HybridCareerRetriever:
             raise ValueError("rrf_k must be at least 1.")
 
         self.rrf_k = rrf_k
+
+        # Heavy optional dependencies are imported only when constructing the
+        # production retriever, keeping query policy and orchestration testable.
+        from rank_bm25 import BM25Okapi
+        from app.vector_store import CareerRetriever
 
         # Load the existing semantic index; do not rebuild it.
         self.semantic_retriever = CareerRetriever(
@@ -202,8 +203,13 @@ class QueryAwareHybridCareerRetriever(HybridCareerRetriever):
             self._key(document): document for document in self.documents
         }
 
-    def search(self, query: str, k: int = 4) -> list[dict[str, Any]]:
-        """Retrieve using query-dependent weighted RRF and evidence metadata."""
+    def search(
+        self,
+        query: str,
+        k: int = 4,
+        query_interpretation: dict[str, Any] | Any | None = None,
+    ) -> list[dict[str, Any]]:
+        """Retrieve using upstream intent when supplied, else analyze the query."""
         from app.query_analyzer import metadata_relevance_score, weighted_rrf_score
 
         if not query or not query.strip():
@@ -213,7 +219,12 @@ class QueryAwareHybridCareerRetriever(HybridCareerRetriever):
 
         # 1. Analyze the query and determine retrieval strategy.
         with _instrumented_span("retrieval.query_analysis") as span:
-            analysis = self.query_analyzer.analyze(query)
+            analysis = (
+                self.query_analyzer.analyze_interpretation(query_interpretation)
+                if query_interpretation is not None
+                else self.query_analyzer.analyze(query)
+            )
+            span.set_attribute("query.analysis_source", "query_understanding" if query_interpretation is not None else "query_analyzer")
             span.set_attribute("query.intent_count", len(analysis.intents))
             span.set_attribute("query.scope", str(analysis.scope))
             span.set_attribute(
@@ -322,6 +333,7 @@ class QueryAwareHybridCareerRetriever(HybridCareerRetriever):
                         "metadata_weight": self.metadata_weight,
                         "matched_evidence": matched_evidence,
                         "matched_entities": matched_entities,
+                        "query_topic_constraints": list(analysis.entities),
                     }
                 )
                 ranked_results.append((final_score, key, result))
