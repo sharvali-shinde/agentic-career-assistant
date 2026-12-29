@@ -4,7 +4,73 @@
 
 A career-profile assistant built with Python, LangChain, OpenAI APIs, and retrieval-augmented generation.
 
+## Demo
+
+The screenshots below show the running Gradio assistant and a real Jaeger trace from an end-to-end request.
+
+**Gradio chat interface**
+
+![Career Assistant Gradio demo](assets/career-assistant-demo.png)
+
+**OpenTelemetry trace in Jaeger**
+
+![Jaeger trace showing the career assistant workflow](assets/jaeger-trace.png)
+
 ## Architecture
+
+```mermaid
+flowchart TB
+    subgraph Offline["Offline: Profile Indexing"]
+        PDF["Career Profile PDF / Summary"]
+        CHUNK["Structural Semantic Chunking"]
+        EMBED["OpenAI Embeddings"]
+        FAISS[("FAISS Vector Index")]
+        BM25[("BM25 Keyword Index")]
+        PDF --> CHUNK
+        CHUNK --> EMBED
+        EMBED --> FAISS
+        CHUNK --> BM25
+    end
+
+    USER["User"] --> UI["Gradio Chat Interface"]
+    UI --> ORCH["Workflow Orchestrator"]
+
+    subgraph Online["Online: Query Processing"]
+        ORCH --> QU["Query Understanding"]
+        QU --> DET["Deterministic Rules"]
+        QU --> LLMQ["LLM Fallback"]
+        DET --> INTERP["Structured Query Interpretation"]
+        LLMQ --> INTERP
+
+        INTERP --> RET["Query-Aware Hybrid Retriever"]
+        RET --> SEM["Semantic Search"]
+        RET --> KEY["BM25 Search"]
+        FAISS --> SEM
+        BM25 --> KEY
+
+        SEM --> RRF["Weighted Reciprocal Rank Fusion"]
+        KEY --> RRF
+        RRF --> RERANK["Metadata Reranking"]
+        RERANK --> CTX["Context Formatting"]
+        CTX --> AGENT["Career Agent"]
+        AGENT --> LLM["OpenAI LLM"]
+        AGENT -. "Optional tool execution" .-> TOOLS["Agent Tools"]
+    end
+
+    LLM --> RESP["Final Response"]
+    TOOLS --> RESP
+    RESP --> UI
+
+    subgraph Observability["Observability"]
+        OTEL["OpenTelemetry Instrumentation"]
+        JAEGER["Jaeger Trace UI"]
+        OTEL --> JAEGER
+    end
+
+    ORCH -.-> OTEL
+    RET -.-> OTEL
+    AGENT -.-> OTEL
+```
 
 ### Retrieval
 
@@ -103,13 +169,13 @@ The workflow orchestrator and agent mark affected spans with OpenTelemetry error
 
 ### Observed tracing example
 
-A final local Gradio request was captured in Jaeger with 13 spans, a trace depth of 3, and an observed end-to-end duration of approximately 8.3 seconds. The trace included query understanding (including deterministic and LLM-fallback spans), hybrid retrieval (semantic search, BM25, weighted RRF fusion, and metadata reranking), context formatting, and answer generation. The LLM completion span recorded the provider/model, finish reason, and token usage. This is one observed development trace, not a latency benchmark or an average response-time claim.
+A local Gradio request was captured in Jaeger on December 29, 2026, with 13 spans, a trace depth of 3, and an observed end-to-end duration of approximately 6.2 seconds. The trace included query understanding (including deterministic and LLM-fallback spans), hybrid retrieval (semantic search, BM25, weighted RRF fusion, and metadata reranking), context formatting, and answer generation. The LLM completion span recorded the provider/model, finish reason, and token usage. This is one observed development trace, not a latency benchmark or an average response-time claim.
 
 ## Future improvements
 
 The current implementation is a validated development project, not a production-hardened service. The following items are candidate next steps; they are not implemented or claimed as completed:
 
-- **Establish a latency baseline:** collect repeated runs across representative query types and report median and p95 end-to-end latency, along with stage-level timings. The approximately 8.3-second trace above is a single observation, not a representative baseline.
+- **Establish a latency baseline:** collect repeated runs across representative query types and report median and p95 end-to-end latency, along with stage-level timings. The approximately 6.2-second trace above is a single observation, not a representative baseline.
 - **Profile before optimizing:** use the existing OpenTelemetry traces to identify the dominant stages under repeatable conditions. In the observed trace, query understanding and answer generation accounted for most of the elapsed time; verify this across a larger sample before prioritizing changes.
 - **Reduce avoidable query-understanding calls:** evaluate deterministic routing coverage and consider caching query interpretations where cache keys, invalidation, and privacy constraints are well defined. Measure quality and latency together so fewer LLM calls do not degrade interpretation.
 - **Evaluate retrieval cost and quality together:** measure semantic search, BM25, fusion, and metadata reranking separately. Only tune or cache retrieval components when repeated measurements show a meaningful bottleneck, and retain relevance evaluation as a guardrail.
